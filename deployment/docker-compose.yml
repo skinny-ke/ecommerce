@@ -1,0 +1,85 @@
+# deployment/docker-compose.yml
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: murimi-db
+    restart: always
+    environment:
+      POSTGRES_DB: murimi_wholesalers_db
+      POSTGRES_USER: murimi_user
+      POSTGRES_PASSWORD: murimi_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - murimi_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U murimi_user -d murimi_wholesalers_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ../
+      dockerfile: ./deployment/Dockerfile.backend
+      args:
+        # Pass environment variables needed during build if any, though our backend Dockerfile doesn't use build args for secrets
+    container_name: murimi-backend
+    restart: always
+    environment:
+      # Inject environment variables from .env.example (or .env if it exists)
+      # For production, these should be managed by the deployment platform (Railway/Render)
+      PORT: 5000
+      DATABASE_URL: postgresql://murimi_user:murimi_password@db:5432/murimi_wholesalers_db?schema=public
+      JWT_SECRET: YOUR_SUPER_STRONG_AND_SECRET_JWT_SIGNING_KEY # Replace with actual secret
+      JWT_REFRESH_SECRET: YOUR_ANOTHER_SUPER_STRONG_AND_SECRET_JWT_REFRESH_KEY # Replace with actual secret
+      JWT_ACCESS_TOKEN_EXPIRATION: 1h
+      JWT_REFRESH_TOKEN_EXPIRATION: 7d
+      CORS_ORIGIN: http://localhost:3000 # Allow frontend to connect
+      MPESA_CONSUMER_KEY: YOUR_MPESA_CONSUMER_KEY
+      MPESA_CONSUMER_SECRET: YOUR_MPESA_CONSUMER_SECRET
+      MPESA_PASSKEY: YOUR_MPESA_PASSKEY
+      MPESA_SHORTCODE: YOUR_MPESA_SHORTCODE
+      MPESA_CALLBACK_URL: http://localhost:5000/api/v1/payments/mpesa/callback # For local testing
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../backend/src:/app/backend/src:ro # Live reload for backend source (optional, use for dev)
+      - ../backend/package.json:/app/backend/package.json:ro
+      - ../backend/tsconfig.json:/app/backend/tsconfig.json:ro
+    command: ["npm", "run", "dev"] # Use nodemon for development auto-reloads
+
+  frontend:
+    build:
+      context: ../
+      dockerfile: ./deployment/Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:5000/api/v1 # This is a build-time arg for Next.js
+    container_name: murimi-frontend
+    restart: always
+    environment:
+      # For Next.js, public env vars are typically injected at build time via args.
+      # Private env vars are only used on the server side (Node.js runtime).
+      # NEXT_PUBLIC_API_BASE_URL is handled by Dockerfile build-arg
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ../frontend/src:/app/frontend/src:ro # Live reload for frontend source (optional, use for dev)
+      - ../frontend/public:/app/frontend/public:ro
+      - ../frontend/package.json:/app/frontend/package.json:ro
+      - ../frontend/tailwind.config.ts:/app/frontend/tailwind.config.ts:ro
+      - ../frontend/postcss.config.js:/app/frontend/postcss.config.js:ro
+      - ../frontend/next.config.js:/app/frontend/next.config.js:ro
+      - ../frontend/tsconfig.json:/app/frontend/tsconfig.json:ro
+      - ../frontend/src/globals.css:/app/frontend/src/globals.css:ro
+    command: ["npm", "run", "dev"] # Use Next.js dev server
+
+volumes:
+  murimi_db_data:
